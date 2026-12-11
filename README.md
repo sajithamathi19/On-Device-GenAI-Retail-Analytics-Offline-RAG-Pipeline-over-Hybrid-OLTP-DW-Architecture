@@ -62,6 +62,20 @@ Zero data leakage. No API calls to OpenAI/Gemini. 2-5 second query response. Wor
 
 **Result**: The system handles common questions instantly (keyword matching) and novel questions accurately (informed LLM) while maintaining complete privacy.
 
+## Measured Accuracy
+
+Execution accuracy of the LLM SQL path on questions never used for tuning (see [`eval/`](eval/README.md)):
+
+| | Original (Mistral 7B) | Current (Qwen2.5-Coder 7B) |
+|---|---|---|
+| **Held-out test (63 questions)** | 39.7% | **96.8%** |
+| Sealed set (20 questions) | - | 90.0% |
+| **All unseen (83 questions)** | - | **95.2%** |
+
+The gains came from four changes: correcting false data facts in the prompt, fixing ignored decoding
+parameters, retrieving similar verified Q→SQL examples into the prompt (RAG), and an error-feedback repair
+loop. Switching SQL generation to a local code model (Qwen2.5-Coder 7B) added more. Everything runs on-device.
+
 ## How It Works: Query Execution
 
 **Standard Question**: "Show me sales by product category"
@@ -120,14 +134,14 @@ Testing for ETL validation, authentication, query generation, data quality, perf
 - **Frontend**: Streamlit
 - **Databases**: PostgreSQL 16 (OLTP), MySQL 8 (DW)
 - **Processing**: Python, Pandas
-- **AI/LLM**: Vanna.AI, Ollama with Mistral 7B (local, on-device only)
+- **AI/LLM**: Vanna.AI, Ollama with Qwen2.5-Coder 7B for SQL (local, on-device only)
 - **Visualization**: Plotly
 - **Security**: Bcrypt
 - **Config**: YAML
 
 ## Setup
 
-**Prerequisites**: Python 3.9+, PostgreSQL 16+, MySQL 8+, Ollama with Mistral
+**Prerequisites**: Python 3.9+, PostgreSQL 16+, MySQL 8+, Ollama with `qwen2.5-coder:7b`
 
 **Installation**:
 ```bash

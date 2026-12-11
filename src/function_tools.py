@@ -7,7 +7,7 @@ import plotly.express as px
 from typing import Dict, List, Tuple, Any, Optional
 
 from utils import get_mysql_connection, load_env_config
-from system_prompt import get_analysis_prompt, get_sql_generation_prompt
+from system_prompt import get_analysis_prompt, get_sql_generation_prompt, SQL_FEWSHOT_TEMPLATE, SQL_TABLES
 from vanna_training_data import get_vanna_training_data, get_business_rules, get_schema_documentation
 from pii_masking import PIIMasking
 
@@ -430,6 +430,96 @@ class VannaHybrid:
 
 
 
+# ============================================================================
+# LLM SQL GENERATION HELPERS (v3: retrieved few-shot examples, deterministic decoding, error repair; qwen2.5-coder:7b)
+# Measured with eval/ (execution accuracy) -- see eval/README.md
+# ============================================================================
+_FEWSHOT_STOP = set("the a an of in for by to and is are what what's whats show me give our we have has how many much which per each all "
+                    "with from on do does did was were please i it this that be".split())
+
+
+def _fewshot_tokens(text: str) -> set:
+    return {w for w in re.findall(r"[a-z]+", text.lower()) if w not in _FEWSHOT_STOP}
+
+
+def retrieve_examples(question: str, k: int = 4) -> List[Dict]:
+    """Top-k most similar verified Q->SQL pairs from vanna_training_data (Jaccard over question tokens)."""
+    qt = _fewshot_tokens(question)
+    pairs = get_vanna_training_data()
+    return sorted(pairs, key=lambda d: -len(qt & _fewshot_tokens(d["question"])) /
+                  (len(qt | _fewshot_tokens(d["question"])) or 1))[:k]
+
+
+def build_sql_prompt(user_question: str, conversation_history: List[Dict] = None) -> str:
+    examples = "\n".join(
+        "Q: {q}\nSQL: {s};\n".format(q=d["question"], s=d["sql"].strip().rstrip(";"))
+        for d in retrieve_examples(user_question))
+    prompt = get_sql_generation_prompt()
+    if conversation_history:
+        prompt += "\nPREVIOUS CONVERSATION CONTEXT (use only if the question refers back to it):\n"
+        for idx, turn in enumerate(conversation_history[-2:], 1):
+            prompt += f"Q{idx}: {turn.get('question', 'N/A')}\n"
+            if 'key_insight' in turn:
+                prompt += f"Result: {turn.get('key_insight', '')}\n"
+            if 'sql' in turn and len(turn.get('sql', '')) < 200:
+                prompt += f"SQL used: {turn['sql']}\n"
+        prompt += "\n"
+    return prompt + SQL_FEWSHOT_TEMPLATE.format(examples=examples, question=user_question)
+
+
+def sql_model(config: Dict) -> str:
+    """Model used for SQL generation. qwen2.5-coder:7b measured best (eval/README.md)."""
+    llm = config.get('LLM', {})
+    return llm.get('SQL_MODEL') or llm.get('OLLAMA_MODEL') or 'qwen2.5-coder:7b'
+
+
+def call_ollama(prompt: str, config: Dict) -> str:
+    import requests
+    llm = config.get('LLM', {})
+    response = requests.post(
+        f"{llm.get('OLLAMA_URL', 'http://localhost:11434')}/api/generate",
+        json={"model": sql_model(config), "prompt": prompt, "stream": False,
+              # sampling params must go under "options" or Ollama silently ignores them
+              "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 400, "seed": 7}},
+        timeout=180)
+    if response.status_code != 200:
+        raise Exception(f"Ollama API error: {response.status_code}")
+    return response.json().get('response', '')
+
+
+def extract_sql_from_response(raw_response: str) -> str:
+    raw_response = raw_response.strip()
+    sql_blocks = re.findall(r'```(?:sql)?\n(.*?)\n```', raw_response, re.DOTALL)
+    if sql_blocks:
+        return sql_blocks[0].strip()
+    if raw_response.startswith("```"):
+        parts = raw_response.split("```")
+        if len(parts) >= 2:
+            sql = parts[1].strip()
+            return sql[4:].strip() if sql.startswith("sql\n") else sql
+    m = re.search(r'(SELECT\s+.*?;)', raw_response, re.DOTALL | re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    m = re.search(r'(?is)\b(select|with)\b.*', raw_response)
+    if m:
+        return m.group(0).strip()
+    raise Exception("Could not extract SQL from LLM response")
+
+
+def repair_sql(user_question: str, bad_sql: str, error: str, config: Dict,
+               conversation_history: List[Dict] = None) -> str:
+    """Ask the LLM to fix a query that failed on MySQL, feeding back the exact error."""
+    prompt = (build_sql_prompt(user_question, conversation_history) + f" {bad_sql}\n\n"
+              f"That query failed with this MySQL error:\n{str(error).splitlines()[0][:300]}\n"
+              f"Only these tables exist: {SQL_TABLES}. Use only the columns listed in the schema above, "
+              "MySQL 8 syntax only, and include a FROM clause. Write a corrected query for the same question. "
+              "Output only the SQL.\nSQL:")
+    return extract_sql_from_response(call_ollama(prompt, config))
+
+
+SQL_REPAIR_RETRIES = 2
+
+
 def generate_sql_with_vanna(vanna_client: Any, user_question: str, config: Dict, conversation_history: List[Dict] = None) -> str:
     """
     Generate SQL using hybrid approach:
@@ -468,102 +558,14 @@ def generate_sql_with_vanna(vanna_client: Any, user_question: str, config: Dict,
             except Exception as e:
                 logger.warning(f"      [WARNING] Vanna similarity search error: {e}")
         
-        # Step 2: Fallback to Ollama/Mistral for novel questions
+        # Step 2: Fallback to Ollama/Mistral LLM for novel questions
         logger.info("      > Falling back to Ollama/Mistral LLM for novel query...")
-        logger.info(f"      > Model: {config.get('LLM', {}).get('OLLAMA_MODEL', 'mistral')}")
-        
-        ollama_url = config.get('LLM', {}).get('OLLAMA_URL', 'http://localhost:11434')
-        ollama_model = config.get('LLM', {}).get('OLLAMA_MODEL', 'mistral')
-        
-        try:
-            import requests
-            
-            # Get SQL generation prompt with schema validation
-            sql_gen_prompt = get_sql_generation_prompt()
-            
-            sql_prompt = f"""{sql_gen_prompt}
+        logger.info(f"      > Model: {sql_model(config)}")
+        prompt = build_sql_prompt(user_question, conversation_history)
+        sql_query = extract_sql_from_response(call_ollama(prompt, config))
+        logger.info("       SQL SUCCESSFULLY GENERATED by Mistral")
+        return sql_query
 
-QUESTION TO ANSWER: {user_question}"""
-            
-            # Add conversation context if available (for follow-up questions)
-            if conversation_history and len(conversation_history) > 0:
-                sql_prompt += "\n\nPREVIOUS CONVERSATION CONTEXT (for reference if question references 'top customer', 'these customers', etc.):\n"
-                
-                for idx, turn in enumerate(conversation_history[-2:], 1):  # Last 2 turns
-                    q = turn.get('question', 'N/A')
-                    sql_prompt += f"Q{idx}: {q}\n"
-                    
-                    # Include key insight to understand what data was shown
-                    if 'key_insight' in turn:
-                        sql_prompt += f"Result: {turn.get('key_insight', '')}\n"
-                    
-                    # If SQL available, show it for reference
-                    if 'sql' in turn:
-                        prev_sql = turn.get('sql', '')
-                        if len(prev_sql) < 200:
-                            sql_prompt += f"SQL used: {prev_sql}\n"
-                    
-                    sql_prompt += "\n"
-            
-            sql_prompt += "\nRemember: Generate ONLY ONE valid SELECT query. No explanations, no markdown, no multiple queries."
-            
-            # Call Ollama API
-            response = requests.post(
-                f"{ollama_url}/api/generate",
-                json={
-                    "model": ollama_model,
-                    "prompt": sql_prompt,
-                    "stream": False,
-                    "temperature": config.get('LLM', {}).get('TEMPERATURE', 0.3)
-                },
-                timeout=60
-            )
-            
-            if response.status_code == 200:
-                result = response.json()
-                raw_response = result.get('response', '').strip()
-                logger.info(f"       LLM response received ({len(raw_response)} chars)")
-                
-                # Extract FIRST SQL block from response
-                # Handles cases where LLM returns multiple numbered analyses
-                sql_query = None
-                
-                # Try to extract SQL from markdown code block
-                import re
-                sql_blocks = re.findall(r'```(?:sql)?\n(.*?)\n```', raw_response, re.DOTALL)
-                
-                if sql_blocks:
-                    # Use the first SQL block found
-                    sql_query = sql_blocks[0].strip()
-                    logger.info("      > SQL extracted from markdown code block")
-                elif raw_response.startswith("```"):
-                    # Fallback: simple split if no explicit sql marker
-                    parts = raw_response.split("```")
-                    if len(parts) >= 2:
-                        sql_query = parts[1].strip()
-                        if sql_query.startswith("sql\n"):
-                            sql_query = sql_query[4:].strip()
-                    logger.info("      > SQL extracted from code fence")
-                
-                if not sql_query:
-                    # If still no SQL found, try to find SELECT statement
-                    select_match = re.search(r'(SELECT\s+.*?;)', raw_response, re.DOTALL | re.IGNORECASE)
-                    if select_match:
-                        sql_query = select_match.group(1).strip()
-                        logger.info("      > SQL extracted via regex SELECT match")
-                
-                if sql_query:
-                    logger.info("       SQL SUCCESSFULLY GENERATED by Mistral")
-                    return sql_query
-                else:
-                    raise Exception("Could not extract SQL from LLM response")
-            else:
-                raise Exception(f"Ollama API error: {response.status_code}")
-        
-        except Exception as e:
-            logger.error(f"Error with Ollama: {e}")
-            raise
-    
     except Exception as e:
         logger.error(f"Error generating SQL: {e}")
         raise
@@ -824,7 +826,15 @@ def process_question(user_question: str, config: Dict = None, conversation_histo
         # STEP 2: Execute SQL to get data
         # =====================================================================
         logger.info("\nSTEP 4: Executing SQL on MySQL DW...")
-        data_df = tools["sql_executor"](conn, sql_query)
+        for attempt in range(SQL_REPAIR_RETRIES + 1):
+            try:
+                data_df = tools["sql_executor"](conn, sql_query)
+                break
+            except Exception as exec_err:
+                if attempt == SQL_REPAIR_RETRIES:
+                    raise
+                logger.warning(f"   > SQL failed ({exec_err}); asking LLM to repair (attempt {attempt + 1})")
+                sql_query = repair_sql(user_question, sql_query, str(exec_err), config, conversation_history)
         logger.info("   [SUCCESS] Query executed successfully")
         logger.info(f"   > Rows returned: {len(data_df)}")
         logger.info(f"   > Columns: {list(data_df.columns)}")
