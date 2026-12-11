@@ -103,15 +103,7 @@ ORDER BY dd.year DESC, dd.month DESC
     {
         "question": "Which day of the week has the most sales?",
         "sql": """
-SELECT 
-    dd.day,
-    COUNT(*) as transaction_count,
-    SUM(fs.sales) as total_sales,
-    AVG(fs.sales) as avg_transaction
-FROM fa25_ssc_fact_sales fs
-JOIN fa25_ssc_dim_date dd ON fs.date_key = dd.date_key
-GROUP BY dd.day
-ORDER BY total_sales DESC
+            SELECT DAYNAME(dd.full_date) AS day_of_week, SUM(fs.sales) AS total_sales FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_date dd ON fs.date_key = dd.date_key GROUP BY day_of_week ORDER BY total_sales DESC
         """
     },
     
@@ -498,19 +490,7 @@ ORDER BY dd.year, dd.month
     {
         "question": "Sales performance by day of week across regions",
         "sql": """
-SELECT 
-    dd.day,
-    dc.region,
-    COUNT(*) as transaction_count,
-    SUM(fs.sales) as daily_sales,
-    SUM(fs.quantity) as units_sold,
-    ROUND(AVG(fs.sales), 2) as avg_transaction,
-    SUM(fs.profit) as daily_profit
-FROM fa25_ssc_fact_sales fs
-JOIN fa25_ssc_dim_customer dc ON fs.customer_key = dc.customer_key
-JOIN fa25_ssc_dim_date dd ON fs.date_key = dd.date_key
-GROUP BY dd.day, dc.region
-ORDER BY dd.day, daily_sales DESC
+            SELECT DAYNAME(dd.full_date) AS day_of_week, dc.region, SUM(fs.sales) AS total_sales FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_customer dc ON fs.customer_key = dc.customer_key JOIN fa25_ssc_dim_date dd ON fs.date_key = dd.date_key GROUP BY day_of_week, dc.region
         """
     },
     

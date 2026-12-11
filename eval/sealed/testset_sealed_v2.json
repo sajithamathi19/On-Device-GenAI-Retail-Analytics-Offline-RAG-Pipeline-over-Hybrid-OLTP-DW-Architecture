@@ -1,0 +1,289 @@
+[
+  {
+    "id": "v2_01",
+    "question": "What was the total quantity of Office Supplies units sold in 2012? Return a single number.",
+    "gold_sql": "SELECT SUM(fs.quantity) FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_product dp ON fs.product_key=dp.product_key JOIN fa25_ssc_dim_date dd ON fs.date_key=dd.date_key WHERE dp.category_name='Office Supplies' AND dd.year=2012",
+    "ordered": false,
+    "notes": "",
+    "template_keywords": [
+      "quantity",
+      "return",
+      "total"
+    ],
+    "cross_check_sql": "SELECT SUM(fs.quantity) FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_product dp ON fs.product_key=dp.product_key WHERE dp.category_name='Office Supplies' AND fs.date_key BETWEEN 20120101 AND 20121231"
+  },
+  {
+    "id": "v2_02",
+    "question": "How many distinct products belong to the Furniture category in the product catalog? Return a single count.",
+    "gold_sql": "SELECT COUNT(*) FROM fa25_ssc_dim_product WHERE category_name='Furniture'",
+    "ordered": false,
+    "notes": "Product dimension rows.",
+    "template_keywords": [
+      "category",
+      "count",
+      "product",
+      "products",
+      "return"
+    ],
+    "cross_check_sql": "SELECT COUNT(DISTINCT product_id) FROM fa25_ssc_dim_product WHERE category_name='Furniture'"
+  },
+  {
+    "id": "v2_03",
+    "question": "What is the average shipping cost per transaction for customers in the 'Eastern Asia' region? Round to 2 decimals.",
+    "gold_sql": "SELECT ROUND(AVG(fs.shipping_cost),2) FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_customer dc ON fs.customer_key=dc.customer_key WHERE dc.region='Eastern Asia'",
+    "ordered": false,
+    "notes": "",
+    "template_keywords": [
+      "average",
+      "cost",
+      "customers",
+      "region",
+      "shipping"
+    ],
+    "cross_check_sql": null
+  },
+  {
+    "id": "v2_04",
+    "question": "Which 3 cities in France have the highest total sales? Return city and total sales rounded to 2 decimals, highest first.",
+    "gold_sql": "SELECT dc.city, ROUND(SUM(fs.sales),2) s FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_customer dc ON fs.customer_key=dc.customer_key WHERE dc.country='France' GROUP BY dc.city ORDER BY s DESC LIMIT 3",
+    "ordered": true,
+    "notes": "Checked no tie at rank 3.",
+    "template_keywords": [
+      "city",
+      "highest",
+      "return",
+      "sales",
+      "total"
+    ],
+    "cross_check_sql": null
+  },
+  {
+    "id": "v2_05",
+    "question": "Which subcategory has the lowest total profit across all sales? Return the subcategory and its total profit rounded to 2 decimals.",
+    "gold_sql": "SELECT dp.subcategory_name, ROUND(SUM(fs.profit),2) p FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_product dp ON fs.product_key=dp.product_key GROUP BY dp.subcategory_name ORDER BY p ASC LIMIT 1",
+    "ordered": false,
+    "notes": "Checked unique minimum.",
+    "template_keywords": [
+      "lowest",
+      "profit",
+      "return",
+      "sales",
+      "subcategory",
+      "total"
+    ],
+    "cross_check_sql": null
+  },
+  {
+    "id": "v2_06",
+    "question": "How many sales transactions had a quantity of 10 units or more? Return a single count.",
+    "gold_sql": "SELECT COUNT(*) FROM fa25_ssc_fact_sales WHERE quantity >= 10",
+    "ordered": false,
+    "notes": "",
+    "template_keywords": [
+      "count",
+      "quantity",
+      "return",
+      "sales"
+    ],
+    "cross_check_sql": null
+  },
+  {
+    "id": "v2_07",
+    "question": "What is the total sales amount of transactions that had no discount (discount equal to 0)? Round to 2 decimals.",
+    "gold_sql": "SELECT ROUND(SUM(sales),2) FROM fa25_ssc_fact_sales WHERE discount = 0",
+    "ordered": false,
+    "notes": "",
+    "template_keywords": [
+      "discount",
+      "sales",
+      "total"
+    ],
+    "cross_check_sql": "SELECT ROUND((SELECT SUM(sales) FROM fa25_ssc_fact_sales) - (SELECT SUM(sales) FROM fa25_ssc_fact_sales WHERE discount <> 0),2)"
+  },
+  {
+    "id": "v2_08",
+    "question": "What were total sales in each quarter of 2014 (quarter 1 = Jan-Mar, ..., quarter 4 = Oct-Dec)? Return quarter number and total sales rounded to 2 decimals, ordered by quarter.",
+    "gold_sql": "SELECT FLOOR((dd.month-1)/3)+1 q, ROUND(SUM(fs.sales),2) FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_date dd ON fs.date_key=dd.date_key WHERE dd.year=2014 GROUP BY q ORDER BY q",
+    "ordered": true,
+    "notes": "",
+    "template_keywords": [
+      "return",
+      "sales",
+      "total"
+    ],
+    "cross_check_sql": "SELECT QUARTER(dd.full_date) q, ROUND(SUM(fs.sales),2) FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_date dd ON fs.date_key=dd.date_key WHERE dd.year=2014 GROUP BY q ORDER BY q"
+  },
+  {
+    "id": "v2_09",
+    "question": "How many different countries have customers in the 'Western Africa' region? Return a single count.",
+    "gold_sql": "SELECT COUNT(DISTINCT country) FROM fa25_ssc_dim_customer WHERE region='Western Africa'",
+    "ordered": false,
+    "notes": "",
+    "template_keywords": [
+      "count",
+      "customers",
+      "region",
+      "return"
+    ],
+    "cross_check_sql": null
+  },
+  {
+    "id": "v2_10",
+    "question": "What is the average profit per transaction in the Copiers subcategory during 2015? Round to 2 decimals.",
+    "gold_sql": "SELECT ROUND(AVG(fs.profit),2) FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_product dp ON fs.product_key=dp.product_key JOIN fa25_ssc_dim_date dd ON fs.date_key=dd.date_key WHERE dp.subcategory_name='Copiers' AND dd.year=2015",
+    "ordered": false,
+    "notes": "",
+    "template_keywords": [
+      "average",
+      "profit",
+      "subcategory"
+    ],
+    "cross_check_sql": null
+  },
+  {
+    "id": "v2_11",
+    "question": "How many return records belong to customers located in the United States? Return a single count.",
+    "gold_sql": "SELECT COUNT(*) FROM fa25_ssc_fact_return fr JOIN fa25_ssc_dim_customer dc ON fr.customer_key=dc.customer_key WHERE dc.country='United States'",
+    "ordered": false,
+    "notes": "Return fact -> customer dimension.",
+    "template_keywords": [
+      "count",
+      "customers",
+      "return",
+      "states"
+    ],
+    "cross_check_sql": null
+  },
+  {
+    "id": "v2_12",
+    "question": "What is the total profit of returned Technology transactions (sales rows linked to a return)? Round to 2 decimals.",
+    "gold_sql": "SELECT ROUND(SUM(fs.profit),2) FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_product dp ON fs.product_key=dp.product_key WHERE fs.return_key IS NOT NULL AND dp.category_name='Technology'",
+    "ordered": false,
+    "notes": "",
+    "template_keywords": [
+      "profit",
+      "return)",
+      "returned",
+      "total"
+    ],
+    "cross_check_sql": "SELECT ROUND(SUM(fs.profit),2) FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_return dr ON fs.return_key=dr.return_key JOIN fa25_ssc_dim_product dp ON fs.product_key=dp.product_key WHERE dp.category_name='Technology'"
+  },
+  {
+    "id": "v2_13",
+    "question": "Which customer region has the most distinct customers who bought products from the 'Chairs' subcategory? Return the region and that number of customers.",
+    "gold_sql": "SELECT dc.region, COUNT(DISTINCT fs.customer_key) c FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_customer dc ON fs.customer_key=dc.customer_key JOIN fa25_ssc_dim_product dp ON fs.product_key=dp.product_key WHERE dp.subcategory_name='Chairs' GROUP BY dc.region ORDER BY c DESC LIMIT 1",
+    "ordered": false,
+    "notes": "Checked unique maximum.",
+    "template_keywords": [
+      "customer",
+      "customers",
+      "products",
+      "region",
+      "return",
+      "subcategory"
+    ],
+    "cross_check_sql": null
+  },
+  {
+    "id": "v2_14",
+    "question": "In how many months of 2014 did total sales exceed 300,000? Return a single count.",
+    "gold_sql": "SELECT COUNT(*) FROM (SELECT dd.month FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_date dd ON fs.date_key=dd.date_key WHERE dd.year=2014 GROUP BY dd.month HAVING SUM(fs.sales) > 300000) t",
+    "ordered": false,
+    "notes": "",
+    "template_keywords": [
+      "count",
+      "months",
+      "return",
+      "sales",
+      "total"
+    ],
+    "cross_check_sql": null
+  },
+  {
+    "id": "v2_15",
+    "question": "What was the average discount in each year from 2012 to 2015? Return year and average discount (raw fraction) rounded to 2 decimals, ordered by year.",
+    "gold_sql": "SELECT dd.year, ROUND(AVG(fs.discount),2) FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_date dd ON fs.date_key=dd.date_key WHERE dd.year BETWEEN 2012 AND 2015 GROUP BY dd.year ORDER BY dd.year",
+    "ordered": true,
+    "notes": "",
+    "template_keywords": [
+      "average",
+      "discount",
+      "return",
+      "year"
+    ],
+    "cross_check_sql": null
+  },
+  {
+    "id": "v2_16",
+    "question": "What are the total sales to customers in New York City? Return one number rounded to 2 decimals.",
+    "gold_sql": "SELECT ROUND(SUM(fs.sales),2) FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_customer dc ON fs.customer_key=dc.customer_key WHERE dc.city='New York City'",
+    "ordered": false,
+    "notes": "City value is 'New York City'.",
+    "template_keywords": [
+      "city",
+      "customers",
+      "return",
+      "sales",
+      "total"
+    ],
+    "cross_check_sql": null
+  },
+  {
+    "id": "v2_17",
+    "question": "Which 4 products sold the most units in total? Return product name and total units, most first.",
+    "gold_sql": "SELECT dp.product_name, SUM(fs.quantity) u FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_product dp ON fs.product_key=dp.product_key GROUP BY dp.product_key, dp.product_name ORDER BY u DESC LIMIT 4",
+    "ordered": true,
+    "notes": "Checked no tie at rank 4 and product names unique among them.",
+    "template_keywords": [
+      "product",
+      "products",
+      "return",
+      "total"
+    ],
+    "cross_check_sql": null
+  },
+  {
+    "id": "v2_18",
+    "question": "What percentage of total 2015 sales came from the Technology category? Return one percentage (0-100) rounded to 2 decimals.",
+    "gold_sql": "SELECT ROUND(SUM(CASE WHEN dp.category_name='Technology' THEN fs.sales ELSE 0 END)*100/SUM(fs.sales),2) FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_product dp ON fs.product_key=dp.product_key JOIN fa25_ssc_dim_date dd ON fs.date_key=dd.date_key WHERE dd.year=2015",
+    "ordered": false,
+    "notes": "",
+    "template_keywords": [
+      "category",
+      "return",
+      "sales",
+      "total"
+    ],
+    "cross_check_sql": null
+  },
+  {
+    "id": "v2_19",
+    "question": "How many products in the catalog had no sales at all in 2012? Return a single count.",
+    "gold_sql": "SELECT COUNT(*) FROM fa25_ssc_dim_product dp WHERE NOT EXISTS (SELECT 1 FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_date dd ON fs.date_key=dd.date_key WHERE fs.product_key=dp.product_key AND dd.year=2012)",
+    "ordered": false,
+    "notes": "",
+    "template_keywords": [
+      "count",
+      "products",
+      "return",
+      "sales"
+    ],
+    "cross_check_sql": "SELECT (SELECT COUNT(*) FROM fa25_ssc_dim_product) - (SELECT COUNT(DISTINCT product_key) FROM fa25_ssc_fact_sales WHERE date_key BETWEEN 20120101 AND 20121231)"
+  },
+  {
+    "id": "v2_20",
+    "question": "On which date in March 2014 were total sales the highest? Return the date and that day's total sales rounded to 2 decimals.",
+    "gold_sql": "SELECT dd.full_date, ROUND(SUM(fs.sales),2) s FROM fa25_ssc_fact_sales fs JOIN fa25_ssc_dim_date dd ON fs.date_key=dd.date_key WHERE dd.year=2014 AND dd.month=3 GROUP BY dd.full_date ORDER BY s DESC LIMIT 1",
+    "ordered": false,
+    "notes": "Checked unique maximum.",
+    "template_keywords": [
+      "date",
+      "day",
+      "highest",
+      "return",
+      "sales",
+      "total"
+    ],
+    "cross_check_sql": null
+  }
+]
