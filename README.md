@@ -82,10 +82,24 @@ rescored after the results were seen. The details, the scoring rules and the rem
 | `eval/` | Text-to-SQL benchmark: questions, answer key, scorer, warehouse loader, results |
 | `datasets/` | Awesome Inc. Superstore data: 51,290 order lines, 1,079 returns |
 
-## Tech stack
+## Tech stack and why
 
-Python · Streamlit · PostgreSQL 16 (OLTP) · MySQL 8 (DW) · Pandas · Ollama (Qwen2.5-Coder 7B, local) ·
-Vanna.AI · Plotly · Bcrypt · YAML config
+| Layer | Choice | Why this one |
+|---|---|---|
+| Transactional database (OLTP) | **PostgreSQL 16** | Normalized tables for day-to-day writes. Native range partitioning gives 144 monthly partitions, and triggers record every change for CDC. |
+| Data warehouse | **MySQL 8 (star schema)** | Fact and dimension tables give the LLM simple joins and fast aggregates, isolated from the write workload. |
+| ETL | **Python + Pandas (CDC)** | Moves only changed rows. Seven validation procedures run before each idempotent load, so a failed run can be repeated safely. |
+| LLM runtime | **Ollama** | Runs models locally behind a simple API, so customer PII never leaves the machine. No API cost, works offline. |
+| SQL model | **Qwen2.5-Coder 7B** | A code-specialised 7B model. Chosen over Mistral 7B on dev-set results only; it took held-out accuracy from 81.0% to 96.8%. |
+| Retrieval (RAG) | **Word-overlap retrieval over 46 verified Q→SQL pairs** | With a small, curated example set, simple overlap finds the right patterns without the memory cost of an embedding model and vector DB on an 8 GB laptop. |
+| Reliability | **Deterministic decoding + self-repair loop** | `temperature 0` gives reproducible SQL. MySQL errors are fed back to the model for up to 2 corrections. |
+| Security | **bcrypt + RBAC + PII masking** | Salted password hashes, role-based access, and masking of customer fields in query results by role. |
+| UI and charts | **Streamlit + Plotly** | Interactive dashboards and chat in pure Python, with charts generated from query results. |
+| Config | **YAML** | One file for database credentials and model choice, kept out of git (`env.yaml.example` is the template). |
+| Evaluation | **Execution-accuracy harness** (`eval/`) | Same approach as Spider/BIRD: run the generated SQL and compare results, with dev / test / sealed splits. |
+
+`requirements.txt` also lists Vanna, ChromaDB and google-generativeai. Earlier versions imported them, but the
+current query path does not use them.
 
 ## Setup
 
