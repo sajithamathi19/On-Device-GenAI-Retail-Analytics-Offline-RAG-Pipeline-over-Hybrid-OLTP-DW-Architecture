@@ -1,249 +1,142 @@
-# A Hybrid OLTP-DW System with an AI-Powered Analytics Interface
+# On-Device GenAI Retail Analytics
 
-## The Problem
+**Ask a retail data warehouse questions in plain English, fully offline.** A hybrid OLTP → data-warehouse
+platform with a local-LLM text-to-SQL layer. No data leaves the machine.
 
-Modern retail enterprises face three interconnected challenges:
-
-**Challenge 1: Real-Time Data Gap** - Transactional data (PostgreSQL) and analytical data (MySQL) get out of sync. Sales happen instantly, but insights arrive hours or days later. Traditional ETL pipelines are slow and resource-intensive.
-
-**Challenge 2: Analytics Accessibility** - Business users (store managers, executives) need data-driven insights but lack SQL skills. Each question requires a data engineer. This creates bottlenecks and delays critical decisions.
-
-**Challenge 3: AI Pipeline Integration** - Most analytics still rely on manual SQL queries or slow batch processing. How do you bring AI query generation into an enterprise data system safely, without cloud data leakage?
-
-## The Solution
-
-A hybrid ETL-based analytics platform that:
-
-1. **Keeps Data Fresh** - Change Data Capture (CDC) pipeline synchronizes OLTP and DW in under 30 seconds. Only changed records move through the pipeline, not entire datasets.
-
-2. **Democratizes Analytics** - Users ask questions in plain English. The system translates to SQL via a hybrid approach: exact keyword matching on 35 pre-trained business questions, with local Ollama/Mistral LLM fallback for novel queries.
-
-3. **Preserves Privacy** - All processing stays on-device. No data leaves the organization. No cloud API calls. Complete data lineage and audit trails.
-
-## System Architecture
-
-```
-PostgreSQL OLTP                      MySQL Data Warehouse
-(Real-time Transactions)             (Analytics Optimized)
-- 8 Normalized Tables                - 6-Table Star Schema
-- CDC Triggers & Indexes             - 48 Monthly Partitions
-- 96K+ Records                       - Optimized Joins
-     ↓
-     ETL Pipeline (CDC-Based)
-     - Extract (changed records only)
-     - Transform (OLTP → Star Schema)
-     - Validate (7 quality checks)
-     - Load (idempotent)
-     ↓
-Streamlit Interface
-- Role-based Dashboards
-- Natural Language Chat
-- Data Entry Forms
-     ↓
-AI Query Layer
-1. Extract keywords from question
-2. Exact match on 35 trained Q→SQL pairs
-3. If no match → Ollama/Mistral LLM
-4. Validate & execute SQL
-5. Visualize results
-```
-
-## The Innovation: Hybrid Query Generation
-
-**Why Keyword Matching?**
-Pre-trained answers (35 carefully curated Q→SQL pairs) ensure 90% of queries get fast, reliable results. No LLM hallucination. No unpredictable SQL generation.
-
-
-**Why LLM Fallback?**
-Novel analytical questions that don't match training data get answered by local Ollama/Mistral. The LLM has full database schema, join patterns, and business rules in its system prompt, enabling accurate SQL generation.
-
-**Why Local LLM?**
-Zero data leakage. No API calls to OpenAI/Gemini. 2-5 second query response. Works offline. Compliance-friendly.
-
-**Result**: The system handles common questions instantly (keyword matching) and novel questions accurately (informed LLM) while maintaining complete privacy.
-
-## Measured Accuracy
-
-Execution accuracy of the LLM SQL path on questions never used for tuning (see [`eval/`](eval/README.md)):
-
-| | Original (Mistral 7B) | Current (Qwen2.5-Coder 7B) |
+| Text-to-SQL execution accuracy (questions never used for tuning) | Original | Current |
 |---|---|---|
-| **Held-out test (63 questions)** | 39.7% | **96.8%** |
-| Sealed set (20 questions) | - | 90.0% |
-| **All unseen (83 questions)** | - | **95.2%** |
+| **Held-out test set, 63 questions** | 39.7% | **96.8%** |
+| Sealed test set, 20 questions | - | 90.0% |
+| **All unseen questions, 83** | - | **95.2%** |
 
-The gains came from four changes: correcting false data facts in the prompt, fixing ignored decoding
-parameters, retrieving similar verified Q→SQL examples into the prompt (RAG), and an error-feedback repair
-loop. Switching SQL generation to a local code model (Qwen2.5-Coder 7B) added more. Everything runs on-device.
+Measured with the reproducible harness in [`eval/`](eval/README.md). The per-question SQL and results are committed.
 
-## How It Works: Query Execution
+---
 
-**Standard Question**: "Show me sales by product category"
+## The problem
+
+- **Analytics is locked behind SQL.** Store managers and executives need answers, but each question has to go through a data engineer.
+- **Transactional and analytical data drift apart.** Sales land in PostgreSQL; reporting runs on MySQL.
+- **Cloud LLMs are a data-leakage risk.** Retail data includes customer PII.
+
+## The solution
+
+1. **CDC-based ETL.** Change-data-capture triggers move only changed rows from the PostgreSQL OLTP into a MySQL star schema. Seven validation procedures run before each load.
+2. **Local text-to-SQL.** A question first goes through exact keyword matching against 46 verified question → SQL pairs. If nothing matches, a local LLM (Ollama) writes the SQL. The query is checked to be read-only, executed, repaired automatically if MySQL rejects it, and then visualized.
+3. **Privacy by design.** Everything runs on-device, with role-based access control and PII masking on query results.
+
+## Architecture
+
 ```
-1. Extract keywords: {sales, product, category}
-2. Search vanna_training_data.py → MATCH FOUND ✓
-3. Return pre-trained SQL
-4. Execute on MySQL DW
-5. Visualize as bar chart
+PostgreSQL OLTP (8 normalized tables, monthly partitions, CDC triggers)
+        │  CDC extract → transform to star schema → 7 validation checks → idempotent load
+        ▼
+MySQL data warehouse (star schema: fact_sales, fact_return + customer / product / date / return dims)
+        ▲
+        │  read-only SQL
+AI query layer
+  1. keyword match on 46 verified Q→SQL pairs          → stored SQL
+  2. otherwise: retrieve 4 most similar verified pairs  → few-shot prompt (RAG)
+  3. local LLM (Qwen2.5-Coder 7B via Ollama) writes SQL, deterministic decoding
+  4. SELECT-only check → execute → on MySQL error, feed the error back and repair (≤ 2×)
+  5. PII masking by role → LLM summary + Plotly chart
+        ▼
+Streamlit UI (role-based dashboards, chat analytics, data entry, ETL console)
 ```
 
-**Novel Question**: "Which regions had highest profit growth last month vs this month?"
-```
-1. Extract keywords: {profit, growth, region, month}
-2. Search vanna_training_data.py → No exact match
-3. Call Ollama/Mistral with full database schema & business rules
-4. LLM generates SQL (CTEs, window functions, joins)
-5. Validate (SELECT-only), execute, visualize
-```
+## How the accuracy went from 40% to 97%
 
-## Project Organization
+An execution-accuracy benchmark came first: 103 questions, each with a hand-checked answer query. The query the
+model writes is executed and its results are compared with the reference, as in Spider/BIRD. The questions are
+split into a dev set (40) used for tuning and a held-out test set (63). A separate sealed set (20) was run only
+once.
 
-### src/ - Core Application
+| Step | What changed | Why it mattered |
+|---|---|---|
+| Baseline | Original prompt + Mistral 7B | 39.7% held-out |
+| Ground the prompt in the real data | The prompt said "December 2025 only" and listed 4 US regions; the data covers 2012-2016 with 23 global regions | 38 of 59 baseline failures were invented date filters |
+| Fix decoding | `temperature` was outside Ollama's `options`, so it was silently ignored | Gives deterministic, reproducible SQL |
+| Retrieval-augmented few-shot | The 4 most similar verified Q→SQL pairs go into each prompt; two wrong day-of-week pairs were fixed | The model copies correct join and aggregation patterns |
+| Self-repair loop | A MySQL error goes back to the model for a corrected query | Fixes made-up columns and syntax slips |
+| Rules from dev error analysis | Single totals use no GROUP BY; thresholds go in HAVING; "list" uses DISTINCT; MySQL-8 syntax only | v3 + Mistral reaches 81.0% held-out |
+| Model selection | Same pipeline with **Qwen2.5-Coder 7B**, chosen on dev results only | **96.8% held-out** |
 
-| File | Purpose |
-|------|---------|
-| **main.py** | Streamlit web interface with role-based dashboards and chat analytics |
-| **function_tools.py** | `VannaHybrid` class: keyword extraction + exact matching + LLM fallback orchestration |
-| **vanna_training_data.py** | 35 pre-trained Q→SQL pairs covering sales, profitability, customer, returns |
-| **system_prompt.py** | LLM instructions: schema, join patterns, business logic, data constraints |
-| **etl_pipeline.py** | CDC extraction, OLTP→DW transformation, 7 validation procedures |
-| **auth.py** | Bcrypt authentication, RBAC, multi-factor auth, password history |
-| **pii_masking.py** | Automatic PII detection and masking for query results |
-| **utils.py** | Database connections, configuration, logging |
-| **partition_manager.py** | 96-partition lifecycle management |
-| **sql_loader.py** | CSV ingestion with duplicate detection |
+All tuning was done on the dev set. The test and sealed sets were each run once per configuration, and nothing was
+rescored after the results were seen. The details, the scoring rules and the remaining failure modes are in
+[`eval/README.md`](eval/README.md).
 
-### sql/ - Database Schemas
+## Project layout
 
-| Folder | Contents |
-|--------|----------|
-| **postgresql/** | OLTP: 8 tables, CDC triggers, indexes, 96 partitions, 7 validation procedures |
-| **mysql/** | DW: 6-table star schema (3 dimensions + 2 facts + date), 48 partitions, auth tables |
-| **core/** | Original DDL and sample data |
+| Path | Purpose |
+|---|---|
+| `src/main.py` | Streamlit app: role-based dashboards, chat analytics, data entry, ETL console |
+| `src/function_tools.py` | Query pipeline: keyword matching, few-shot retrieval, LLM SQL generation, repair loop, charts |
+| `src/system_prompt.py` | Data-grounded SQL generation prompt and analysis prompt |
+| `src/vanna_training_data.py` | 46 verified question → SQL pairs |
+| `src/etl_pipeline.py` | CDC extraction, OLTP → star-schema transform, validation, load |
+| `src/auth.py`, `src/pii_masking.py` | Bcrypt auth, RBAC, security questions, role-based PII masking |
+| `src/partition_manager.py` | Monthly partition lifecycle for the OLTP tables |
+| `src/sql_loader.py` | CSV bulk ingestion with duplicate detection |
+| `sql/postgresql/` | OLTP DDL, CDC triggers, indexes, 144 monthly partitions, 7 validation procedures |
+| `sql/mysql/`, `sql/core/` | Data-warehouse star schema, user/auth tables, original DDL and dumps |
+| `eval/` | Text-to-SQL benchmark: questions, answer key, scorer, warehouse loader, results |
+| `datasets/` | Awesome Inc. Superstore data: 51,290 order lines, 1,079 returns |
 
-### test/ - Test Suite (12 files)
+## Tech stack
 
-Testing for ETL validation, authentication, query generation, data quality, performance
-
-### datasets/ - Sample Data
-
-25,731 orders + 1,083 returns for development and testing
-
-## Technology Stack
-
-- **Frontend**: Streamlit
-- **Databases**: PostgreSQL 16 (OLTP), MySQL 8 (DW)
-- **Processing**: Python, Pandas
-- **AI/LLM**: Vanna.AI, Ollama with Qwen2.5-Coder 7B for SQL (local, on-device only)
-- **Visualization**: Plotly
-- **Security**: Bcrypt
-- **Config**: YAML
+Python · Streamlit · PostgreSQL 16 (OLTP) · MySQL 8 (DW) · Pandas · Ollama (Qwen2.5-Coder 7B, local) ·
+Vanna.AI · Plotly · Bcrypt · YAML config
 
 ## Setup
 
-**Prerequisites**: Python 3.9+, PostgreSQL 16+, MySQL 8+, Ollama with `qwen2.5-coder:7b`
+**Prerequisites:** Python 3.9+, PostgreSQL 16+, MySQL 8+, [Ollama](https://ollama.com) with `ollama pull qwen2.5-coder:7b`
 
-**Installation**:
 ```bash
-git clone https://github.com/SARANG1018/A-Hybrid-OLTP-DW-System-with-an-AI-Powered-Analytics-Interface
-cd A-Hybrid-OLTP-DW-System-with-an-AI-Powered-Analytics-Interface
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
+git clone https://github.com/sajithamathi19/On-Device-GenAI-Retail-Analytics-Offline-RAG-Pipeline-over-Hybrid-OLTP-DW-Architecture
+cd On-Device-GenAI-Retail-Analytics-Offline-RAG-Pipeline-over-Hybrid-OLTP-DW-Architecture
+python -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-```
 
-**Configuration**:
-```bash
-cp env.yaml.example env.yaml
-# Edit env.yaml with PostgreSQL, MySQL, and Ollama credentials
-```
+cp env.yaml.example env.yaml          # add your PostgreSQL / MySQL credentials
 
-**Database Setup**:
-```bash
 psql -U postgres -f sql/postgresql/create_user_tables_postgresql.sql
 mysql -u root -p < sql/mysql/create_user_tables_mysql.sql
+
+cd src && streamlit run main.py       # http://localhost:8501
 ```
 
-**Launch Application**:
-```bash
-cd src
-streamlit run main.py
-```
+On an 8 GB machine, keep one model loaded: use the same model for SQL and analysis (the default in
+`env.yaml.example`).
 
-Access at `http://localhost:8501`
+**Reproduce the accuracy numbers:** see [`eval/README.md`](eval/README.md#reproduce).
 
-## Key Achievements
-
-- ✅ **Sub-30 Second ETL** for 96K+ records (CDC-based incremental load)
-- ✅ **Keyword-Based Reliability** with 35 pre-trained business questions
-- ✅ **Zero Cloud Data Leakage** using local Ollama/Mistral LLM only
-- ✅ **Complete Privacy** with PII masking and audit logging
-- ✅ **Multi-Role System** with database-level RBAC (Sales Associate, Store Manager, Executive)
-- ✅ **7 Data Quality Checks** running automatically before each load
-- ✅ **96 Monthly Partitions** enabling 10x faster time-series queries
-- ✅ **Real-Time Sync** keeping DW within 5 minutes of OLTP
-
-## Sample Questions
-
-The system comes with starter questions for immediate testing:
+## Try asking
 
 ```
-• Show all product categories
-• Show me sales by product category
+Show me sales by product category
+Which 5 countries have the highest sales?
+What is the profit margin for each category?
+How many returns are still pending?
+Compare total sales for 2014 and 2015
 ```
 
-Ask more questions once you get the idea of the problem I am trying to solve!
+## Screenshots
 
----
+### AI-powered analytics chat
+<div align="center"><img src="imgs/image%20(17).png" alt="AI analytics interface" width="800"></div>
 
-## Visual Documentation
+### ETL and CDC synchronization
+<div align="center"><img src="imgs/image%20(14).png" alt="ETL management" width="800"></div>
 
-### AI-Powered Analytics Interface
-Agentic RAG generating actionable business recommendations and merchant insights.
+### Database partitioning
+<div align="center"><img src="imgs/image%20(15).png" alt="Database partitioning" width="800"></div>
 
-<div align="center">
+### Role-based access control
+<div align="center"><img src="imgs/image%20(10).png" alt="RBAC security" width="800"></div>
 
-![AI Analytics Interface](imgs/image%20(17).png)
+### Bulk data ingestion
+<div align="center"><img src="imgs/image%20(8).png" alt="Bulk data ingestion" width="800"></div>
 
-</div>
-
-### ETL & Data Synchronization
-Real-time ETL dashboard showing CDC-based synchronization between OLTP (PostgreSQL) and DW (MySQL).
-
-<div align="center">
-
-![ETL Management](imgs/image%20(14).png)
-
-</div>
-
-### Database Partitioning Strategy
-High-performance data distribution across 72+ partitions for optimized time-series queries.
-
-<div align="center">
-
-![Database Partitioning](imgs/image%20(15).png)
-
-</div>
-
-### Enterprise Security & RBAC
-Enterprise-grade Role-Based Access Control (RBAC) interface for secure data access.
-
-<div align="center">
-
-![RBAC Security](imgs/image%20(10).png)
-
-</div>
-
-### Bulk Data Ingestion
-SQL Bulk Loader interface for large-scale offline data ingestion and validation.
-
-<div align="center">
-
-![Bulk Data Ingestion](imgs/image%20(8).png)
-
-</div>
-
----
 ## Contributors
 - Sarang Kadakia
 - Sajitha Mathi
